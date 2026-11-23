@@ -102,6 +102,49 @@ export default function Doctors({ districtId, sites }) {
   }
 
   // For someone whose invite never came, or who's forgotten their password.
+  // Compare with Rstar: doctors whose DR App email differs from the same
+  // person's in a linked Rstar department (district_email_differences).
+  const [emailDiffs, setEmailDiffs] = useState(null);
+  async function compareWithRstar() {
+    setBusy(true);
+    const { data, error } = await supabase.rpc('district_email_differences', { p_district_id: districtId });
+    setBusy(false);
+    if (error) { setBulkError(error.message); return; }
+    setEmailDiffs(data ?? []);
+  }
+  async function useRstarEmail(diff) {
+    setBusy(true);
+    const { data, error } = await supabase.functions.invoke('district-update-email', { body: { districtId, doctorId: diff.doctor_id, email: diff.rstar_email } });
+    setBusy(false);
+    const failure = error ? await functionError(error) : data?.error;
+    if (failure) { setBulkError(`${diff.doctor_name}: ${failure}`); return; }
+    setEmailDiffs((list) => list.filter((d) => d.doctor_id !== diff.doctor_id));
+    load();
+  }
+
+  // Edit email: the new one everywhere, including their login (DR App and
+  // Rstar), through district-update-email.
+  async function editEmail(target, currentEmail, label, hasLogin) {
+    const next = window.prompt(`New email for ${label}:`, currentEmail || '');
+    if (next === null) return;
+    const email = next.trim().toLowerCase();
+    if (!email || email === (currentEmail || '').toLowerCase()) return;
+    if (hasLogin && !window.confirm(`Change ${label}'s email to ${email}? It's their login too: from now on they sign in to DR App and Rstar with ${email}, and their password stays the same.`)) return;
+    setBusy(true);
+    setBulkError('');
+    setBulkMessage('');
+    const { data, error } = await supabase.functions.invoke('district-update-email', { body: { districtId, ...target, email } });
+    setBusy(false);
+    const failure = error ? await functionError(error) : data?.error;
+    if (failure) {
+      setBulkError(failure);
+      window.alert(`Couldn't change the email: ${failure}`);
+    } else {
+      setBulkMessage(`${label}'s email is now ${email}${data?.data?.loginChanged ? ', and they sign in with it' : ''}.`);
+    }
+    load();
+  }
+
   async function giveTempPassword(target, label, hasLogin) {
     const rstar = hasLogin ? `${label} already has a login. If they use Rstar, they can sign in here with their Rstar email and password, and don't need a new one.\n\n` : '';
     if (!window.confirm(`${rstar}Make a one-time password for ${label}? Their current password (if any) stops working straight away, and two-factor is turned off. They choose their own password when they sign in with it.`)) return;
@@ -308,6 +351,26 @@ export default function Doctors({ districtId, sites }) {
     <div className="stack">
       <div className="card">
         <h2>Doctors</h2>
+        <div className="inline small">
+          <button className="secondary" disabled={busy} onClick={compareWithRstar}>Compare emails with Rstar</button>
+          <span className="muted">Finds doctors whose email here differs from Rstar's for the same person.</span>
+        </div>
+        {emailDiffs && (
+          <div className="stack small">
+            {emailDiffs.length === 0
+              ? <p className="ok">Every doctor's email matches Rstar's (or they aren't on Rstar).</p>
+              : emailDiffs.map((d) => (
+                <div key={d.doctor_id} className="row">
+                  <div>
+                    <strong>{d.doctor_name}</strong>
+                    <div className="muted">Here: {d.dr_app_email || 'none'} · Rstar ({d.rstar_department}): {d.rstar_email}</div>
+                  </div>
+                  <button disabled={busy} onClick={() => useRstarEmail(d)}>Use Rstar's</button>
+                </div>
+              ))}
+            <button className="link" onClick={() => setEmailDiffs(null)}>Close</button>
+          </div>
+        )}
         {(uninvited.length > 0 || officerEmails.length > 0) && (
           <div className="inline small">
             <span>
@@ -362,6 +425,9 @@ export default function Doctors({ districtId, sites }) {
                   One-time password
                 </button>
               )}
+              <button className="secondary" disabled={busy} onClick={() => editEmail({ doctorId: d.doctor_id }, d.email, d.name, !!d.user_id)}>
+                Edit email
+              </button>
               <button className="secondary" onClick={() => setActive(d, !d.active)}>
                 {d.active ? 'Deactivate' : 'Reactivate'}
               </button>
@@ -391,6 +457,9 @@ export default function Doctors({ districtId, sites }) {
                 <button className="secondary" disabled={busy} onClick={() => editOfficerName(email)}>
                   {officerName(email) ? 'Edit name' : 'Add name'}
                 </button>
+                <button className="secondary" disabled={busy} onClick={() => editEmail({ officerEmail: email }, email, officerName(email) ?? email, true)}>
+                  Edit email
+                </button>
                 <button className="secondary" disabled={busy} onClick={() => giveTempPassword({ officerEmail: email }, officerName(email) ?? email, true)}>
                   One-time password
                 </button>
@@ -418,6 +487,9 @@ export default function Doctors({ districtId, sites }) {
                     </button>
                     <button className="secondary" disabled={busy} onClick={() => giveTempPassword({ officerEmail: email }, rows.find((o) => o.name)?.name ?? email)}>
                       One-time password
+                    </button>
+                    <button className="secondary" disabled={busy} onClick={() => editEmail({ officerEmail: email }, email, rows.find((o) => o.name)?.name ?? email, false)}>
+                      Edit email
                     </button>
                     {addSiteControl(email, true, rows.map((o) => o.site_id))}
                     {removeControl(email, rows.find((o) => o.name)?.name ?? email, rows.map((o) => o.site_id))}
