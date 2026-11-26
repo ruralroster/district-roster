@@ -74,7 +74,9 @@ function csv(rows, from, to) {
   URL.revokeObjectURL(a.href);
 }
 
-export default function Insights({ districtId, districtName, siteList = [] }) {
+// limitToSites (a Set of site ids, for an officer who isn't a super admin):
+// only those sites' figures; with one site, its row is the headline too.
+export default function Insights({ districtId, districtName, siteList = [], limitToSites = null }) {
   const [period, setPeriod] = useState('90');
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
@@ -95,9 +97,10 @@ export default function Insights({ districtId, districtName, siteList = [] }) {
     });
   }, [districtId, from, to]);
 
-  const rows = data?.sites ?? [];
-  const all = rows.find((r) => r.site_id === null);
-  const sites = rows.filter((r) => r.site_id !== null);
+  const allRows = data?.sites ?? [];
+  const sites = allRows.filter((r) => r.site_id !== null && (!limitToSites || limitToSites.has(r.site_id)));
+  const rows = limitToSites ? sites : allRows;
+  const all = limitToSites ? (sites.length === 1 ? sites[0] : null) : allRows.find((r) => r.site_id === null);
   // Agency cost avoided (estimate): each site's DR App fills x (its agency
   // shift cost - its district doctor cost), for sites that have set both
   // on the Sites tab.

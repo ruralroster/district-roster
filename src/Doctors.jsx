@@ -7,7 +7,11 @@ const listOf = (names) => (names.length <= 1 ? names.join('') : `${names.slice(0
 
 const emptyInvite = { name: '', email: '', homeSiteId: '', skills: ['Emergency'] };
 
-export default function Doctors({ districtId, sites }) {
+// limitToSites (a Set of site ids, for an officer who isn't a super admin):
+// only the doctors who work at those sites (home site or a site they've
+// ticked) and those sites' officers. sites: the sites they can pick from;
+// allSites: every site, for names.
+export default function Doctors({ districtId, sites, allSites = sites, limitToSites = null }) {
   const [doctors, setDoctors] = useState([]);
   const [invite, setInvite] = useState(emptyInvite);
   const [officerInvite, setOfficerInvite] = useState({ name: '', email: '', siteIds: [] });
@@ -28,7 +32,7 @@ export default function Doctors({ districtId, sites }) {
   const [bulkError, setBulkError] = useState('');
   // The one-time password just made: { name, email, tempPassword, mfaWasReset }.
   const [temp, setTemp] = useState(null);
-  const siteName = (id) => sites.find((s) => s.site_id === id)?.name ?? '';
+  const siteName = (id) => allSites.find((s) => s.site_id === id)?.name ?? '';
 
   const load = useCallback(async () => {
     const { data, error } = await supabase
@@ -49,7 +53,10 @@ export default function Doctors({ districtId, sites }) {
     setOfficers(current ?? []);
   }, [districtId, sites]);
 
-  const uninvited = doctors.filter((d) => d.active && !d.user_id);
+  // An officer's own sites only (limitToSites); everyone for a super admin.
+  const worksHere = (d) => !limitToSites || limitToSites.has(d.home_site_id) || (d.interested_site_ids || []).some((id) => limitToSites.has(id));
+  const visibleDoctors = doctors.filter(worksHere);
+  const uninvited = visibleDoctors.filter((d) => d.active && !d.user_id);
   const officerEmails = [...new Set(pendingOfficers.map((o) => o.email))];
   const currentOfficerEmails = [...new Set(officers.map((o) => o.email))];
   const officerName = (email) => officers.find((o) => o.email === email && o.name)?.name;
@@ -110,7 +117,7 @@ export default function Doctors({ districtId, sites }) {
     const { data, error } = await supabase.rpc('district_email_differences', { p_district_id: districtId });
     setBusy(false);
     if (error) { setBulkError(error.message); return; }
-    setEmailDiffs(data ?? []);
+    setEmailDiffs((data ?? []).filter((d) => !limitToSites || doctors.some((x) => x.doctor_id === d.doctor_id && worksHere(x))));
   }
   async function useRstarEmail(diff) {
     setBusy(true);
@@ -390,9 +397,9 @@ export default function Doctors({ districtId, sites }) {
         {bulkError && <p className="error">{bulkError}</p>}
         {bulkMessage && <p className="ok">{bulkMessage}</p>}
         {temp && <TempPassword {...temp} districtId={districtId} onClose={() => setTemp(null)} />}
-        {doctors.length === 0 && <p className="muted">No doctors yet.</p>}
+        {visibleDoctors.length === 0 && <p className="muted">{limitToSites ? 'No doctors work at your sites yet.' : 'No doctors yet.'}</p>}
         <ul className="rows">
-          {doctors.map((d) => (
+          {visibleDoctors.map((d) => (
             <li key={d.doctor_id} className={d.active ? 'row' : 'row inactive'}>
               <div>
                 <strong>{d.name}</strong>

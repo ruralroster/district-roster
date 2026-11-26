@@ -106,6 +106,11 @@ function Home({ user }) {
     })();
   }, [districtId, user.id, reloadKey]);
 
+  // Officers see only their own sites on Sites, Insights and Staff (and the
+  // Calendar and Swaps already); a super admin sees the whole district.
+  const limitToOwnSites = !isSuperAdmin;
+  const ownSites = limitToOwnSites ? sites.filter((s) => officerSiteIds.has(s.site_id)) : sites;
+
   const tabs = [
     (me || officerSiteIds.size > 0) && ['calendar', 'Calendar'],
     (me || officerSiteIds.size > 0) && ['swaps', 'Swaps'],
@@ -221,9 +226,9 @@ function Home({ user }) {
           <TwoFactorSettings />
         </div>
       )}
-      {activeTab === 'doctors' && <Doctors districtId={districtId} sites={sites} />}
-      {activeTab === 'insights' && <Insights districtId={districtId} districtName={district?.name} siteList={sites} />}
-      {activeTab === 'sites' && <Sites districtId={districtId} sites={sites} officerSiteIds={officerSiteIds} onChanged={reload} />}
+      {activeTab === 'doctors' && <Doctors districtId={districtId} sites={ownSites} allSites={sites} limitToSites={limitToOwnSites ? officerSiteIds : null} />}
+      {activeTab === 'insights' && <Insights districtId={districtId} districtName={district?.name} siteList={sites} limitToSites={limitToOwnSites ? officerSiteIds : null} />}
+      {activeTab === 'sites' && <Sites districtId={districtId} sites={ownSites} officerSiteIds={officerSiteIds} onChanged={reload} />}
       {activeTab === 'admin' && <Admin districts={districts} onChanged={reload} />}
       {activeTab === 'swaps' && <Swaps districtId={districtId} sites={sites} me={me} officerSiteIds={officerSiteIds} />}
       {activeTab === 'help' && <Help isDoctor={!!me} isOfficer={officerSiteIds.size > 0} isSuperAdmin={isSuperAdmin} />}
