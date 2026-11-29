@@ -11,6 +11,19 @@ if (!url || !anonKey) {
 // land here signed in, and the person still has to choose a password.
 export const arrivedToSetPassword = /type=(invite|recovery)/.test(window.location.hash);
 
+// An invite or reset link that had already been used or had expired comes
+// back with #error=…&error_code=otp_expired (or ?error=… on the newer
+// flow) and would otherwise just show the sign-in page. Health email's
+// Safe Links often opens the link to scan it first, using it up. Read
+// before the client tidies the URL; the sign-in page says so.
+export const ARRIVED_WITH_DEAD_LINK = (() => {
+  try {
+    const params = new URLSearchParams(window.location.hash.replace(/^#/, '') + '&' + window.location.search.replace(/^\?/, ''));
+    return !!(params.get('error') || params.get('error_code'));
+  } catch { return false; }
+})();
+export const DEAD_LINK_MESSAGE = "That link has expired or was already used (work email sometimes opens links to scan them, which uses them up). Request a new one below and open the newest email, or ask your rostering officer for a one-time password.";
+
 export const supabase = createClient(url, anonKey);
 
 // Where invite and reset emails send people back to. Must match the

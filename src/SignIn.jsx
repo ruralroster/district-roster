@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { supabase, appUrl } from './supabase';
+import { supabase, appUrl, ARRIVED_WITH_DEAD_LINK, DEAD_LINK_MESSAGE } from './supabase';
 
 export default function SignIn() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [message, setMessage] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState(ARRIVED_WITH_DEAD_LINK ? DEAD_LINK_MESSAGE : '');
   const [busy, setBusy] = useState(false);
 
   async function signIn(e) {
