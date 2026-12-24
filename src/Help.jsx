@@ -73,12 +73,16 @@ export default function Help({ isDoctor, isOfficer, isSuperAdmin }) {
             </ul>
             <p><strong>Look across sites</strong> starts ticked, showing every site you'd work at; untick it to see only your home site's shifts. (Swaps are the other way round: your own site unless you tick it.) Shifts you've applied for or are booked on always show.</p>
           </Section>
+          <Section title="Calendar: Upcoming and Month">
+            <p>DR App opens on the Calendar's <strong>Upcoming</strong> view: your next booked job at the top, a count of jobs you're booked on, have applied for and could apply for, this fortnight as day tiles, then every job coming up, day by day. Your Rstar shifts are listed too, so you can see where a district shift would fit. <strong>My jobs</strong> shows only what you're booked on or have applied for; <strong>Open to me</strong> only shifts you could apply for. <strong>Show 4 more weeks</strong> looks further ahead. Tap a job or a day to apply, withdraw or mark the day unavailable.</p>
+            <p><strong>Month</strong> shows 4 weeks of day tiles at a time; the arrows move it a week. Your choice is remembered on that device.</p>
+          </Section>
           <Section title="Calendar colours">
             <ul>
               <li><span className="help-swatch cal-available" /> <strong>The site's colour</strong>: shifts you can apply for (the number is how many). Shifts at more than one site that day make it striped in each site's colour.</li>
               <li><span className="help-swatch cal-applied" /> <strong>Amber</strong>: you've applied.</li>
               <li><span className="help-swatch cal-booked" /> <strong>Green</strong>: you're booked.</li>
-              <li><span className="help-swatch cal-working" /> <strong>Pale grey</strong>: you're working: rostered on Rstar, or marked working elsewhere there. A short Rstar shift can still leave room for a district one, which then shows in the site's colour instead.</li>
+              <li><span className="help-swatch cal-working" /> <strong>Pale grey, dashed</strong>: you're working: rostered on Rstar, or marked working elsewhere there. A short Rstar shift can still leave room for a district one, which then shows in the site's colour instead.</li>
               <li><span className="help-swatch cal-off" /> <strong>Grey, struck through</strong>: you've marked the day not available here.</li>
               <li><span className="help-swatch cal-none" /> <strong>White</strong>: nothing for you.</li>
             </ul>
@@ -120,14 +124,16 @@ export default function Help({ isDoctor, isOfficer, isSuperAdmin }) {
           <h3>Rostering officers</h3>
           <Section title="Your Calendar" open={!isDoctor}>
             <ul>
-              <li><strong>My sites</strong> shows your sites' shifts: <strong>red</strong> days have an open shift, <strong>green</strong> ones are all filled. If you're also a district doctor, the Calendar opens on <strong>Shifts for me</strong> instead; switch between the two at the top, and your choice is remembered on that device.</li>
-              <li>Tap a day to see its shifts, who's applied, and to fill, reopen or cancel them.</li>
+              <li>DR App opens on the Calendar. <strong>Upcoming</strong> shows how many of your sites' shifts coming up are open, how many applications are waiting and how many are filled, this fortnight as day tiles, then each shift coming up as a card (who's applied, or who's doing it). <strong>Open</strong> and <strong>Filled</strong> narrow the list. <strong>Month</strong> shows 4 weeks of day tiles: <strong>red</strong> days have an open shift, <strong>green</strong> ones are all filled.</li>
+              <li><strong>My sites</strong> shows your sites' shifts. If you're also a district doctor, the Calendar opens on <strong>Shifts for me</strong> instead; switch between the two at the top, and your choice is remembered on that device.</li>
+              <li>Tap a shift or a day to see its shifts, who's applied, and to fill, reopen or cancel them.</li>
+              <li><strong>Post shifts</strong>, at the top of the Calendar (or <strong>Post a shift on this day</strong> from a day), opens the forms below.</li>
             </ul>
           </Section>
           <Section title="Posting shifts">
             <ul>
-              <li><strong>Post a shift</strong>: pick the site and a shift type (it fills in the times and skill), the date, the <strong>position</strong> (consultant, registrar, RMO or intern) and any notes. Tick <strong>Service disruption</strong> if the service closes when nobody takes it (for example, obstetrics goes on bypass); doctors see it marked, and it's in their email. An Rstar offer marked that way arrives marked too. A finish earlier than the start runs into the next day; the same as the start is 24 hours.</li>
-              <li><strong>Add several shifts</strong>: paste a message (email, WhatsApp) and DR App reads the dates, shift types and positions out of it. "reg" or "PHO" means a registrar shift, "intern" an intern one, and "RMO", "junior", "JHO", "SHO" or "resident" an RMO one; anything else is a consultant shift. Or upload a spreadsheet with a tab per site and Date and Shift columns (Start, Finish and Position optional). Check the preview, untick anything wrong, then post.</li>
+              <li><strong>One shift</strong>: pick the site and a shift type (it fills in the times and skill), the date, the <strong>position</strong> (consultant, registrar, RMO or intern) and any notes. Tick <strong>Service disruption</strong> if the service closes when nobody takes it (for example, obstetrics goes on bypass); doctors see it marked, and it's in their email. An Rstar offer marked that way arrives marked too. A finish earlier than the start runs into the next day; the same as the start is 24 hours.</li>
+              <li><strong>Several shifts</strong>: paste a message (email, WhatsApp) and DR App reads the dates, shift types and positions out of it. "reg" or "PHO" means a registrar shift, "intern" an intern one, and "RMO", "junior", "JHO", "SHO" or "resident" an RMO one; anything else is a consultant shift. Or upload a spreadsheet with a tab per site and Date and Shift columns (Start, Finish and Position optional). Check the preview, untick anything wrong, then post.</li>
               <li>Shifts you post go to the district straight away. Shifts already posted are marked so you don't post them twice.</li>
             </ul>
           </Section>
@@ -174,7 +180,7 @@ export default function Help({ isDoctor, isOfficer, isSuperAdmin }) {
               <li><strong>Add site</strong> beside an officer makes them an officer of another site too. Nobody is emailed; for someone not invited yet, the site is added to their invite.</li>
               <li><strong>Insights</strong>: how your district's vacancies are going over the last 30 days, 90 days or 12 months: the share filled in DR App, where every other vacancy went (covered locally on Rstar, agency, closed, ran short), how fast and how far ahead, closures averted, shifts covered by doctors from other sites, and how many doctors are willing to work at each site. <strong>Download CSV</strong> gives every measure per site, to share with your LHD.</li>
               <li>When you cancel a shift, you're asked why (a local doctor's been rostered on Rstar, an agency or locum is doing it, filled some other way, no longer needed, or the service is closing). Insights counts each reason, which is how it shows what went to agency. If a doctor on DR App is doing it, use <strong>Mark filled by…</strong> instead, so it counts as filled.</li>
-              <li><strong>What happened to these shifts?</strong> at the top of Calendar lists your sites' shifts that started while still open. Say who did each one, or why nobody did, and Save. Nobody is emailed. Until you answer, Insights counts them as no outcome recorded.</li>
+              <li><strong>To review</strong> (its own tab, with a red count when there's something waiting) lists your sites' shifts that started while still open. Say who did each one, or why nobody did, and Save. Nobody is emailed. Until you answer, Insights counts them as no outcome recorded.</li>
               <li>People added without a login (e.g. by the v3 import) are marked <strong>Not invited yet</strong>. Tap <strong>Invite</strong> beside one, or <strong>Invite everyone not invited yet</strong> at the top, which covers officers waiting for a login too. Anyone who already has a login (e.g. Rstar) is linked and gets the same email, telling them to sign in with their Rstar email and password instead of choosing one.</li>
               <li>Someone already on Rstar who's been added here: tap <strong>Send Rstar login email</strong> beside them. It tells them they now have DR App, that their Rstar email and password work here, and how to put it on their phone.</li>
               <li>If an invite never arrives, or someone has forgotten their password, tap <strong>One-time password</strong> beside them. You'll see a password: tap <strong>Email it to them</strong> to send it from ruralroster@gmail.com, or text or tell them; it works in Rstar too. The first time they sign in with it, they choose their own password. It turns off their two-factor, which they can turn back on in My profile.</li>

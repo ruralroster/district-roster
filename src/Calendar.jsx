@@ -1,13 +1,24 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, CalendarDays, List, Clock } from 'lucide-react';
 import { supabase, SKILLS, POSITIONS, POSITION_LABEL, LEVEL_LABEL } from './supabase';
 import { getMondayOfWeek, toLocalDateStr, isSameDate, formatShiftTime } from './dateUtils';
 import BulkShifts from './BulkShifts';
+import Sheet from './Sheet';
 import { siteHues, siteStyle } from './siteColours';
 
-// Same look as roster-app's officer Calendar tab: 4 weeks of square day
-// tiles, coloured by status, with a legend.
+// The Calendar is what DR App opens on. Two ways to look at it:
+// - Upcoming (the default): this fortnight as day tiles, then the jobs
+//   coming up, day by day, as cards. For a doctor that's their bookings,
+//   applications, Rstar shifts and the open shifts they could do; for an
+//   officer, their sites' shifts and who's applied.
+// - Month: 4 weeks of square day tiles, coloured by status, with a legend
+//   (the same look as roster-app's officer Calendar tab).
+// Tapping a day or a job opens that day's shifts in a panel, where
+// doctors apply and officers approve, fill, reopen and cancel.
 const CALENDAR_WEEKS_SHOWN = 4;
+// Upcoming starts with 4 weeks and grows 4 at a time.
+const UPCOMING_WEEKS_STEP = 4;
+const STRIP_WEEKS = 2;
 
 const STATUS_STYLES = {
   officer: {
@@ -25,7 +36,25 @@ const STATUS_STYLES = {
   },
 };
 
-export default function Calendar({ districtId, sites, me, officerSiteIds }) {
+const FILTERS = {
+  doctor: [['all', 'All'], ['mine', 'My jobs'], ['open', 'Open to me']],
+  officer: [['all', 'All'], ['open', 'Open'], ['filled', 'Filled']],
+};
+
+const addDays = (date, n) => {
+  const d = new Date(date);
+  d.setDate(d.getDate() + n);
+  return d;
+};
+
+// "Today", "Tomorrow", or "Thursday 2 January".
+function dayHeading(date, today) {
+  if (isSameDate(date, today)) return 'Today';
+  if (isSameDate(date, addDays(today, 1))) return 'Tomorrow';
+  return date.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' });
+}
+
+export default function Calendar({ districtId, sites, me, officerSiteIds, onChanged }) {
   const isOfficer = officerSiteIds.size > 0;
   // An officer who's also a district doctor (staff who do the rostering)
   // opens on Shifts for me; their last pick is remembered on this device.
@@ -37,15 +66,28 @@ export default function Calendar({ districtId, sites, me, officerSiteIds }) {
   });
   const setView = (v) => {
     setViewChoice(v);
+    setFilter('all');
     try { localStorage.setItem(viewKey, v); } catch { /* just not remembered */ }
   };
   const view = !me ? 'officer' : !isOfficer ? 'doctor' : viewChoice === 'officer' ? 'officer' : 'doctor';
+  // Upcoming or Month, remembered on this device.
+  const [mode, setModeState] = useState(() => {
+    try { return localStorage.getItem('dr-calendar-mode') === 'month' ? 'month' : 'upcoming'; } catch { return 'upcoming'; }
+  });
+  const setMode = (m) => {
+    setModeState(m);
+    try { localStorage.setItem('dr-calendar-mode', m); } catch { /* just not remembered */ }
+  };
+  const [filter, setFilter] = useState('all');
   const [weekStart, setWeekStart] = useState(() => getMondayOfWeek(new Date()));
+  const [weeksAhead, setWeeksAhead] = useState(UPCOMING_WEEKS_STEP);
   // Shifts for me: every site you'd work at (DR App's point), or untick
   // Look across sites for your home site's only. On each time.
   const [acrossSites, setAcrossSites] = useState(true);
   const homeSiteId = me?.home_site_id ?? null;
   const [selectedDate, setSelectedDate] = useState(null);
+  // Post shifts panel: null when closed, else the date to start on ('' for none).
+  const [posting, setPosting] = useState(null);
   const [notices, setNotices] = useState([]);
   // Doctors see their own; officers their sites' (RLS).
   const [applications, setApplications] = useState([]);
@@ -62,14 +104,19 @@ export default function Calendar({ districtId, sites, me, officerSiteIds }) {
   const [shiftTypes, setShiftTypes] = useState([]);
   const [error, setError] = useState('');
 
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const thisMonday = getMondayOfWeek(today);
+
+  // Month: 4 weeks from the week shown. Upcoming: from this Monday, as
+  // many weeks as have been asked for.
+  const firstDay = mode === 'month' ? weekStart : thisMonday;
+  const dayCount = mode === 'month' ? CALENDAR_WEEKS_SHOWN * 7 : weeksAhead * 7;
   const days = [];
-  for (let i = 0; i < CALENDAR_WEEKS_SHOWN * 7; i++) {
-    const d = new Date(weekStart);
-    d.setDate(d.getDate() + i);
-    days.push(d);
-  }
+  for (let i = 0; i < dayCount; i++) days.push(addDays(firstDay, i));
+  const weekCount = mode === 'month' ? CALENDAR_WEEKS_SHOWN : STRIP_WEEKS;
   const weeks = [];
-  for (let w = 0; w < CALENDAR_WEEKS_SHOWN; w++) weeks.push(days.slice(w * 7, w * 7 + 7));
+  for (let w = 0; w < weekCount; w++) weeks.push(days.slice(w * 7, w * 7 + 7));
   const rangeStart = toLocalDateStr(days[0]);
   const rangeEnd = toLocalDateStr(days[days.length - 1]);
 
@@ -119,6 +166,13 @@ export default function Calendar({ districtId, sites, me, officerSiteIds }) {
     load();
   }, [load]);
 
+  // After a change here, the Jobs to review count may change too (a
+  // shift filled or cancelled after it started).
+  const changed = () => {
+    load();
+    onChanged?.();
+  };
+
   useEffect(() => {
     if (!isOfficer) return;
     supabase
@@ -156,6 +210,23 @@ export default function Calendar({ districtId, sites, me, officerSiteIds }) {
         !!myApplication(n.notice_id),
   );
 
+  // How a job stands for this view: 'booked', 'applied' or 'available'
+  // for a doctor; 'open' or 'filled' for an officer.
+  const jobState = (n) => {
+    if (view === 'officer') return n.status === 'open' ? 'open' : 'filled';
+    if (n.filled_by_doctor_id === me?.doctor_id) return 'booked';
+    if (myApplication(n.notice_id)?.status === 'pending') return 'applied';
+    return canDo(n) ? 'available' : 'past';
+  };
+  const pendingFor = (n) => applications.filter((a) => a.notice_id === n.notice_id && a.status === 'pending').length;
+  const passesFilter = (n) => {
+    const state = jobState(n);
+    if (filter === 'mine') return state === 'booked' || state === 'applied';
+    if (filter === 'open') return view === 'officer' ? state === 'open' : state === 'available';
+    if (filter === 'filled') return state === 'filled';
+    return state !== 'past';
+  };
+
   function dayStatus(dateStr) {
     const list = relevant.filter((n) => n.shift_date === dateStr);
     const openCount = list.filter((n) => n.status === 'open').length;
@@ -176,6 +247,7 @@ export default function Calendar({ districtId, sites, me, officerSiteIds }) {
   // The sites with shifts to show on a day, for its coloured dots: open
   // ones at an officer's sites, ones a doctor can do (or has) otherwise.
   const hues = siteHues(sites);
+  const siteName = (id) => sites.find((s) => s.site_id === id)?.name ?? '';
   const daySites = (dateStr) => [
     ...new Set(
       relevant
@@ -194,25 +266,100 @@ export default function Calendar({ districtId, sites, me, officerSiteIds }) {
   };
   const keySites = sites.filter((s) => relevant.some((n) => n.site_id === s.site_id));
 
-  const today = new Date();
   const styles = STATUS_STYLES[view];
-  const shiftWeeks = (n) => {
-    const d = new Date(weekStart);
-    d.setDate(d.getDate() + n * 7);
-    setWeekStart(d);
+  const shiftWeeks = (n) => setWeekStart(addDays(weekStart, n * 7));
+
+  // From today on, for the summary and the list of upcoming jobs.
+  const todayStr = toLocalDateStr(today);
+  const ahead = relevant.filter((n) => n.shift_date >= todayStr);
+  const summary =
+    view === 'officer'
+      ? [
+          ['Open', ahead.filter((n) => n.status === 'open').length, 'open'],
+          ['Applications', ahead.filter((n) => n.status === 'open').reduce((t, n) => t + pendingFor(n), 0), 'applied'],
+          ['Filled', ahead.filter((n) => n.status === 'filled').length, 'filled'],
+        ]
+      : [
+          ['Booked', ahead.filter((n) => jobState(n) === 'booked').length, 'booked'],
+          ['Applied', ahead.filter((n) => jobState(n) === 'applied').length, 'applied'],
+          ['Open to you', ahead.filter((n) => jobState(n) === 'available').length, 'available'],
+        ];
+  const nextJob = view === 'doctor' ? ahead.find((n) => jobState(n) === 'booked') : null;
+
+  // The upcoming list: each day from today with a job (or, for a doctor,
+  // an Rstar shift) that passes the filter.
+  const agenda = days
+    .filter((d) => d >= today)
+    .map((d) => {
+      const dateStr = toLocalDateStr(d);
+      const jobs = relevant.filter((n) => n.shift_date === dateStr && passesFilter(n));
+      const working = view === 'doctor' && filter !== 'open' ? dayStatusInfo.get(dateStr)?.working : null;
+      return { date: d, dateStr, jobs, working };
+    })
+    .filter((d) => d.jobs.length > 0 || d.working);
+
+  const dayTile = (date, compact) => {
+    const dateStr = toLocalDateStr(date);
+    const { status, count } = dayStatus(dateStr);
+    const classes = ['cal-day', `cal-${status}`];
+    if (compact) classes.push('compact');
+    if (isSameDate(date, today)) classes.push('cal-today');
+    if (date < today) classes.push('cal-past');
+    if (selectedDate && isSameDate(date, selectedDate)) classes.push('cal-selected');
+    return (
+      <button
+        key={dateStr}
+        className={classes.join(' ')}
+        style={status === 'available' ? availableStyle(dateStr) : undefined}
+        title={[styles[status].label, count > 0 ? `${count} open` : null].filter(Boolean).join(' — ')}
+        onClick={() => setSelectedDate(date)}
+      >
+        {compact && <span className="cal-weekday">{date.toLocaleDateString('en-AU', { weekday: 'narrow' })}</span>}
+        {date.getDate() === 1 && !compact && (
+          <span className="cal-month">{date.toLocaleDateString('en-AU', { month: 'short' })}</span>
+        )}
+        <span className="cal-date">{date.getDate()}</span>
+        {count > 0 && <span className="cal-count">{count}</span>}
+        <span className="cal-dots">
+          {status !== 'available' && daySites(dateStr).slice(0, 6).map((id) => (
+            <span key={id} className="site-dot" style={siteStyle(hues, id)} />
+          ))}
+        </span>
+      </button>
+    );
   };
 
   return (
     <div className="stack">
+      <div className="page-head cal-head">
+        <div>
+          <h2>{view === 'officer' ? 'Your sites' : 'Your shifts'}</h2>
+          <p className="muted small">
+            {view === 'officer' ? 'District shifts posted for your sites.' : 'Your DR App jobs and open shifts you could pick up.'}
+          </p>
+        </div>
+        <div className="inline">
+          <div className="view-switch" role="group" aria-label="Show the calendar as">
+            <button type="button" aria-pressed={mode === 'upcoming'} onClick={() => setMode('upcoming')}>
+              <List size={16} aria-hidden="true" /> Upcoming
+            </button>
+            <button type="button" aria-pressed={mode === 'month'} onClick={() => setMode('month')}>
+              <CalendarDays size={16} aria-hidden="true" /> Month
+            </button>
+          </div>
+          {view === 'officer' && (
+            <button className="post-button" onClick={() => setPosting(selectedDate ? toLocalDateStr(selectedDate) : '')}>
+              <Plus size={18} aria-hidden="true" /> Post shifts
+            </button>
+          )}
+        </div>
+      </div>
+
       {isOfficer && me && (
         <div className="segmented">
           <button className={view === 'officer' ? 'active' : ''} onClick={() => setView('officer')}>My sites</button>
           <button className={view === 'doctor' ? 'active' : ''} onClick={() => setView('doctor')}>Shifts for me</button>
         </div>
-      )}
-
-      {view === 'officer' && (
-        <OutcomesNeeded districtId={districtId} officerSiteIds={officerSiteIds} sites={sites} doctors={doctors} onChanged={load} />
       )}
 
       {view === 'doctor' && homeSiteId && (
@@ -223,71 +370,79 @@ export default function Calendar({ districtId, sites, me, officerSiteIds }) {
         </label>
       )}
 
-      <div className="cal-card">
-        <div className="cal-header">
-          <button className="cal-nav" onClick={() => shiftWeeks(-1)} aria-label="Previous week">
-            <ChevronLeft size={24} />
-          </button>
-          <h2>
-            {days[0].toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}
-            {' – '}
-            {days[days.length - 1].toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })}
-          </h2>
-          <button className="cal-nav" onClick={() => shiftWeeks(1)} aria-label="Next week">
-            <ChevronRight size={24} />
-          </button>
-        </div>
+      {mode === 'upcoming' && nextJob && (
+        <button className="next-job site-stripe" style={siteStyle(hues, nextJob.site_id)} onClick={() => setSelectedDate(new Date(`${nextJob.shift_date}T00:00`))}>
+          <span className="next-job-label">Your next job</span>
+          <span className="next-job-when">
+            {dayHeading(new Date(`${nextJob.shift_date}T00:00`), today)} · {formatShiftTime(nextJob.start_time, nextJob.end_time)}
+          </span>
+          <span className="next-job-where">
+            {siteName(nextJob.site_id)}{nextJob.title ? ` · ${nextJob.title}` : ''}
+          </span>
+        </button>
+      )}
 
-        <div className="cal-grid cal-daynames">
-          {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => (
-            <div key={d}>{d}</div>
+      {mode === 'upcoming' && (
+        <div className="stat-row">
+          {summary.map(([label, value, tone]) => (
+            <div key={label} className={`stat stat-${tone}`}>
+              <span className="stat-value">{value}</span>
+              <span className="stat-label">{label}</span>
+            </div>
           ))}
         </div>
+      )}
+
+      <div className={mode === 'upcoming' ? 'cal-card strip' : 'cal-card'}>
+        {mode === 'month' ? (
+          <div className="cal-header">
+            <button className="cal-nav" onClick={() => shiftWeeks(-1)} aria-label="Previous week">
+              <ChevronLeft size={24} />
+            </button>
+            <h3>
+              {days[0].toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}
+              {' – '}
+              {days[days.length - 1].toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })}
+            </h3>
+            <button className="cal-nav" onClick={() => shiftWeeks(1)} aria-label="Next week">
+              <ChevronRight size={24} />
+            </button>
+          </div>
+        ) : (
+          <div className="cal-header">
+            <h3>This fortnight</h3>
+            <button className="link" onClick={() => setMode('month')}>Month view</button>
+          </div>
+        )}
+
+        {mode === 'month' && (
+          <div className="cal-grid cal-daynames">
+            {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => (
+              <div key={d}>{d}</div>
+            ))}
+          </div>
+        )}
 
         {weeks.map((week) => (
           <div key={toLocalDateStr(week[0])} className="cal-grid cal-week">
-            {week.map((date) => {
-              const dateStr = toLocalDateStr(date);
-              const { status, count } = dayStatus(dateStr);
-              const classes = ['cal-day', `cal-${status}`];
-              if (isSameDate(date, today)) classes.push('cal-today');
-              if (selectedDate && isSameDate(date, selectedDate)) classes.push('cal-selected');
-              return (
-                <button
-                  key={dateStr}
-                  className={classes.join(' ')}
-                  style={status === 'available' ? availableStyle(dateStr) : undefined}
-                  title={[styles[status].label, count > 0 ? `${count} open` : null].filter(Boolean).join(' — ')}
-                  onClick={() => setSelectedDate(date)}
-                >
-                  {date.getDate() === 1 && (
-                    <span className="cal-month">{date.toLocaleDateString('en-AU', { month: 'short' })}</span>
-                  )}
-                  {date.getDate()}
-                  {count > 0 && <span className="cal-count">{count}</span>}
-                  <span className="cal-dots">
-                    {status !== 'available' && daySites(dateStr).slice(0, 6).map((id) => (
-                      <span key={id} className="site-dot" style={siteStyle(hues, id)} />
-                    ))}
-                  </span>
-                </button>
-              );
-            })}
+            {week.map((date) => dayTile(date, mode === 'upcoming'))}
           </div>
         ))}
 
-        <div className="cal-legend">
-          {Object.entries(styles).map(([key, style]) => (
-            <div key={key}>
-              <span className={`cal-swatch cal-${key}`} />
-              {style.label}
+        {mode === 'month' && (
+          <div className="cal-legend">
+            {Object.entries(styles).map(([key, style]) => (
+              <div key={key}>
+                <span className={`cal-swatch cal-${key}`} />
+                {style.label}
+              </div>
+            ))}
+            <div>
+              <span className="cal-count static">2</span>
+              Open shifts that day
             </div>
-          ))}
-          <div>
-            <span className="cal-count static">2</span>
-            Open shifts that day
           </div>
-        </div>
+        )}
         {keySites.length > 1 && (
           <div className="site-key">
             {keySites.map((s) => (
@@ -301,39 +456,131 @@ export default function Calendar({ districtId, sites, me, officerSiteIds }) {
         {error && <p className="error">{error}</p>}
       </div>
 
+      {mode === 'upcoming' && (
+        <section className="agenda" aria-label="Upcoming jobs">
+          <div className="agenda-head">
+            <h3>Coming up</h3>
+            <div className="chips" role="group" aria-label="Show">
+              {FILTERS[view].map(([key, label]) => (
+                <button key={key} type="button" className={filter === key ? 'chip-button active' : 'chip-button'} aria-pressed={filter === key} onClick={() => setFilter(key)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {agenda.length === 0 && (
+            <div className="card empty-state">
+              <CalendarDays size={32} aria-hidden="true" />
+              <p className="muted small">
+                {view === 'officer'
+                  ? 'No district shifts at your sites in the next few weeks.'
+                  : filter === 'mine'
+                    ? "You've no DR App jobs in the next few weeks."
+                    : 'No open shifts for you in the next few weeks. You\'ll be told when one comes up.'}
+              </p>
+            </div>
+          )}
+
+          {agenda.map(({ date, dateStr, jobs, working }) => (
+            <div key={dateStr} className="agenda-day">
+              <button className="agenda-date" onClick={() => setSelectedDate(date)}>
+                <span>{dayHeading(date, today)}</span>
+                {!isSameDate(date, today) && !isSameDate(date, addDays(today, 1)) ? null : (
+                  <span className="muted small">{date.toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' })}</span>
+                )}
+              </button>
+              <ul className="job-list">
+                {working && (
+                  <li>
+                    <div className="job-card working">
+                      <Clock size={16} aria-hidden="true" />
+                      <span>Working on Rstar: {working}</span>
+                    </div>
+                  </li>
+                )}
+                {jobs.map((n) => {
+                  const state = jobState(n);
+                  const waiting = view === 'officer' && state === 'open' ? pendingFor(n) : 0;
+                  return (
+                    <li key={n.notice_id}>
+                      <button className={`job-card site-stripe job-${state}`} style={siteStyle(hues, n.site_id)} onClick={() => setSelectedDate(date)}>
+                        <span className="job-time">{formatShiftTime(n.start_time, n.end_time)}</span>
+                        <span className="job-main">
+                          <strong className="site-name">{siteName(n.site_id)}</strong>
+                          <span className="muted small">
+                            {[n.title, POSITION_LABEL[n.position] ?? 'Consultant', n.required_skill === 'Emergency' ? null : n.required_skill].filter(Boolean).join(' · ')}
+                          </span>
+                        </span>
+                        <span className="job-tags">
+                          {state === 'booked' && <span className="pill pill-booked">Booked</span>}
+                          {state === 'applied' && <span className="pill pill-applied">Applied</span>}
+                          {state === 'available' && <span className="pill pill-available">Apply</span>}
+                          {state === 'open' && (
+                            <span className="pill pill-open">{waiting > 0 ? `${waiting} applied` : 'Open'}</span>
+                          )}
+                          {state === 'filled' && (
+                            <span className="pill pill-filled">
+                              {doctors.find((d) => d.doctor_id === n.filled_by_doctor_id)?.name ?? 'Filled'}
+                            </span>
+                          )}
+                          {n.service_disruption && n.status === 'open' && <span className="pill pill-danger">Service disruption</span>}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+
+          <button className="secondary show-more" onClick={() => setWeeksAhead((w) => w + UPCOMING_WEEKS_STEP)}>
+            Show {UPCOMING_WEEKS_STEP} more weeks
+          </button>
+        </section>
+      )}
+
       {selectedDate && (
-        <DayPanel
-          date={selectedDate}
-          notices={relevant.filter((n) => n.shift_date === toLocalDateStr(selectedDate))}
-          applications={applications}
-          availability={availability}
-          unavailable={unavailable.has(toLocalDateStr(selectedDate))}
-          dayInfo={dayStatusInfo.get(toLocalDateStr(selectedDate))}
-          view={view}
-          sites={sites}
-          doctors={doctors}
-          me={me}
-          onChanged={load}
-        />
+        <Sheet
+          title={selectedDate.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' })}
+          onClose={() => setSelectedDate(null)}
+        >
+          <DayPanel
+            date={selectedDate}
+            notices={relevant.filter((n) => n.shift_date === toLocalDateStr(selectedDate))}
+            applications={applications}
+            availability={availability}
+            unavailable={unavailable.has(toLocalDateStr(selectedDate))}
+            dayInfo={dayStatusInfo.get(toLocalDateStr(selectedDate))}
+            view={view}
+            sites={sites}
+            doctors={doctors}
+            me={me}
+            onChanged={changed}
+            onPost={view === 'officer' ? () => { setPosting(toLocalDateStr(selectedDate)); setSelectedDate(null); } : null}
+          />
+        </Sheet>
       )}
 
-      {view === 'officer' && (
-        <PostShift
-          sites={sites.filter((s) => officerSiteIds.has(s.site_id))}
-          shiftTypes={shiftTypes}
-          defaultDate={selectedDate ? toLocalDateStr(selectedDate) : ''}
-          onPosted={load}
-        />
-      )}
-
-      {view === 'officer' && (
-        <BulkShifts sites={sites.filter((s) => officerSiteIds.has(s.site_id))} shiftTypes={shiftTypes} onPosted={load} />
+      {posting !== null && (
+        <Sheet title="Post shifts" subtitle="One at a time, or several from a message or spreadsheet." onClose={() => setPosting(null)} wide>
+          <div className="stack">
+            <PostShift
+              sites={sites.filter((s) => officerSiteIds.has(s.site_id))}
+              shiftTypes={shiftTypes}
+              defaultDate={posting}
+              onPosted={changed}
+            />
+            <BulkShifts sites={sites.filter((s) => officerSiteIds.has(s.site_id))} shiftTypes={shiftTypes} onPosted={changed} />
+          </div>
+        </Sheet>
       )}
     </div>
   );
 }
 
-function DayPanel({ date, notices, applications, availability, unavailable, dayInfo, view, sites, doctors, me, onChanged }) {
+// One day's shifts, in the panel that opens from the Calendar.
+function DayPanel({ date, notices, applications, availability, unavailable, dayInfo, view, sites, doctors, me, onChanged, onPost }) {
   // Still open less than 3 weeks out: a locum might be needed (step 4).
   const locumBy = (() => {
     const d = new Date();
@@ -373,8 +620,7 @@ function DayPanel({ date, notices, applications, availability, unavailable, dayI
   }
 
   return (
-    <div className="card">
-      <h2>{date.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' })}</h2>
+    <div className="stack day-panel">
       {notices.length === 0 && <p className="muted">{view === 'officer' ? 'No district shifts at your sites.' : 'No shifts for you.'}</p>}
       <ul className="rows">
         {notices.map((n) => (
@@ -452,6 +698,11 @@ function DayPanel({ date, notices, applications, availability, unavailable, dayI
           <span className="muted">You won't be told about new shifts on days you're not available.</span>
         </div>
       )}
+      {onPost && (
+        <button className="secondary" onClick={onPost}>
+          <Plus size={16} aria-hidden="true" /> Post a shift on this day
+        </button>
+      )}
       {error && <p className="error">{error}</p>}
     </div>
   );
@@ -494,103 +745,6 @@ function CancelShift({ notice, siteName, onCancel, onClose }) {
           <button className="secondary" onClick={onClose}>Keep it</button>
         </div>
       </div>
-    </div>
-  );
-}
-
-// What happened to a shift that started while still open, for Insights:
-// who did it, or why nobody did (record_shift_outcome). Nobody's emailed.
-const OUTCOMES = [
-  ['rostered_locally', 'A local doctor was rostered on Rstar'],
-  ['agency', 'An agency or locum did it'],
-  ['outside_app', 'Filled some other way'],
-  ['went_unfilled', 'Nobody covered it: we ran short'],
-  ['service_closed', 'The service closed'],
-  ['not_needed', "It wasn't needed after all"],
-];
-
-// Shifts up to this many days back are asked about.
-const OUTCOME_LOOKBACK_DAYS = 60;
-
-function OutcomesNeeded({ districtId, officerSiteIds, sites, doctors, onChanged }) {
-  const [shifts, setShifts] = useState([]);
-  const [choice, setChoice] = useState({});
-  const [error, setError] = useState('');
-
-  const load = useCallback(async () => {
-    const from = new Date();
-    from.setDate(from.getDate() - OUTCOME_LOOKBACK_DAYS);
-    const { data, error } = await supabase
-      .from('district_notices')
-      .select('notice_id, site_id, shift_date, start_time, end_time, title')
-      .eq('district_id', districtId)
-      .eq('status', 'open')
-      .neq('source', 'roster_shift')
-      .in('site_id', [...officerSiteIds])
-      .gte('shift_date', toLocalDateStr(from))
-      .lte('shift_date', toLocalDateStr(new Date()))
-      .order('shift_date')
-      .order('start_time');
-    if (error) setError(error.message);
-    const now = new Date();
-    setShifts((data ?? []).filter((n) => new Date(`${n.shift_date}T${n.start_time}`) <= now));
-  }, [districtId, officerSiteIds]);
-
-  useEffect(() => {
-    if (officerSiteIds.size) load();
-  }, [load, officerSiteIds]);
-
-  async function record(n) {
-    const value = choice[n.notice_id];
-    setError('');
-    const [outcome, doctorId] = value.startsWith('doctor:') ? ['filled', value.slice(7)] : [value, null];
-    const { error } = await supabase.rpc('record_shift_outcome', { p_notice_id: n.notice_id, p_outcome: outcome, p_doctor_id: doctorId });
-    if (error) return setError(error.message);
-    load();
-    onChanged();
-  }
-
-  if (!shifts.length) return null;
-  const siteName = (id) => sites.find((s) => s.site_id === id)?.name ?? '';
-  return (
-    <div className="card stack">
-      <h2>What happened to these shifts?</h2>
-      <p className="small muted">
-        They started while still open. Say who did each one, or why nobody did: Insights counts every vacancy, so an
-        unanswered one can't show as filled. Nobody is emailed.
-      </p>
-      <ul className="rows">
-        {shifts.map((n) => (
-          <li key={n.notice_id} className="row">
-            <div>
-              <strong>{siteName(n.site_id)}</strong>{' '}
-              {new Date(`${n.shift_date}T00:00`).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' })}{' '}
-              {n.title && `${n.title} `}{formatShiftTime(n.start_time, n.end_time)}
-            </div>
-            <div className="inline">
-              <select
-                value={choice[n.notice_id] ?? ''}
-                onChange={(e) => setChoice((c) => ({ ...c, [n.notice_id]: e.target.value }))}
-                aria-label="What happened"
-              >
-                <option value="">What happened…</option>
-                <optgroup label="Done by a doctor on DR App">
-                  {doctors.map((d) => (
-                    <option key={d.doctor_id} value={`doctor:${d.doctor_id}`}>{d.name}</option>
-                  ))}
-                </optgroup>
-                <optgroup label="Otherwise">
-                  {OUTCOMES.map(([k, label]) => (
-                    <option key={k} value={k}>{label}</option>
-                  ))}
-                </optgroup>
-              </select>
-              <button disabled={!choice[n.notice_id]} onClick={() => record(n)}>Save</button>
-            </div>
-          </li>
-        ))}
-      </ul>
-      {error && <p className="error">{error}</p>}
     </div>
   );
 }
@@ -741,7 +895,7 @@ function PostShift({ sites, shiftTypes, defaultDate, onPosted }) {
 
   return (
     <form className="card stack" onSubmit={post}>
-      <h2>Post a shift</h2>
+      <h3>One shift</h3>
       <div className="form-grid">
         <label>
           Site
