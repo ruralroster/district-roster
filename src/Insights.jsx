@@ -153,7 +153,7 @@ export default function Insights({ districtId, districtName, siteList = [], limi
         {data && !(all?.posted > 0) && <p className="muted">No district vacancies in this period yet.</p>}
         {all?.no_outcome > 0 && (
           <p className="small">
-            <strong>{all.no_outcome} shift{all.no_outcome === 1 ? '' : 's'} started open with no outcome recorded.</strong> Calendar asks
+            <strong>{all.no_outcome} shift{all.no_outcome === 1 ? '' : 's'} started open with no outcome recorded.</strong> The To review tab asks
             each site's officers what happened; until they answer, those count against the fill rate.
           </p>
         )}
@@ -217,10 +217,10 @@ export default function Insights({ districtId, districtName, siteList = [], limi
           <li><strong>Needed cover</strong>: vacancies that have started, less those cancelled as no longer needed or withdrawn on Rstar.</li>
           <li><strong>Fill rate</strong>: of those, the share filled in DR App (a doctor applied and was approved, or an officer booked a DR App doctor). Every other one is accounted for under Where every vacancy went.</li>
           <li><strong>Covered locally on Rstar</strong>: an escalated Rstar gap a local doctor then took (recorded automatically), or a shift the officer says they rostered a local onto. These count separately, not as DR App fills: the ad may have helped, but that can't be shown.</li>
-          <li><strong>No outcome recorded</strong>: started while still open, and nobody has said what happened. Calendar asks the site's officers.</li>
+          <li><strong>No outcome recorded</strong>: started while still open, and nobody has said what happened. The To review tab asks the site's officers.</li>
           <li><strong>Time to fill</strong> runs from posting to filling; <strong>days filled ahead</strong> from filling to the shift's start. Only fills made before the shift count; one recorded afterwards says nothing about speed. Late fills are where agency rates sit.</li>
           <li><strong>Closures averted</strong>: shifts flagged "service would close if unfilled" that were filled in DR App.</li>
-          <li><strong>Agency or locum</strong>, <strong>filled some other way</strong>, <strong>service closed</strong> and <strong>ran short</strong> come from the reason given when a shift is cancelled, or from Calendar's What happened.</li>
+          <li><strong>Agency or locum</strong>, <strong>filled some other way</strong>, <strong>service closed</strong> and <strong>ran short</strong> come from the reason given when a shift is cancelled, or from the To review tab.</li>
           <li><strong>Doctors willing to work there</strong>: doctors with a login who have the site ticked under Sites I'd work at. It's recorded every night, for the trend below.</li>
           <li>For an avoided-cost estimate, multiply shifts filled by the difference between the agency day rate and the internal rate.</li>
         </ul>

@@ -31,8 +31,12 @@ export default function SignIn() {
   }
 
   return (
-    <div className="page narrow">
-      <h1>DR App</h1>
+    <div className="page narrow signin">
+      <div className="signin-brand">
+        <img src={`${import.meta.env.BASE_URL}icons/icon-192.png`} alt="" className="brand-mark large" />
+        <h1>DR App</h1>
+        <p className="muted">District shifts for rural doctors</p>
+      </div>
       <form className="card stack" onSubmit={signIn}>
         <label>
           Email
