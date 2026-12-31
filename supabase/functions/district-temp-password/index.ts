@@ -6,8 +6,11 @@
 // app, asks them to choose their own password.
 //
 // Only a district officer (is_district_officer) can call it, and only for
-// people in that district. Someone who is a super admin can only be reset
-// by a super admin.
+// people in that district. Someone with a login elsewhere too (an Rstar
+// department, another site's officers, another district) can only be reset
+// by an officer of every one of those, and a super admin only by a super
+// admin (loginGuard). The owner is emailed whenever someone else resets
+// their password.
 //
 // Deploy: `supabase functions deploy district-temp-password`
 // Uses the same SUPABASE_SERVICE_ROLE_KEY secret as invite-district-doctor.
@@ -61,6 +64,78 @@ function tempPassword(): string {
   return Array.from(bytes, (b) => CHARS[b % CHARS.length]).join('');
 }
 
+// Whether the caller may reset the password of, or change the login email
+// of, `targetUserId`. A login can be staff in several Rstar departments, a
+// DR Roster officer of several sites and a DR doctor in several districts,
+// and an officer could otherwise link someone else's login to a record of
+// their own (by entering that person's email) and then take it over. So
+// the caller must be an officer of every department, site and district
+// that login belongs to, and only a super admin can do this for a super
+// admin. Returns an error message, or null when the caller may go ahead.
+// (Same check in rural-rosters-supabase and district-roster.)
+async function loginGuard(
+  // deno-lint-ignore no-explicit-any
+  adminClient: any,
+  // deno-lint-ignore no-explicit-any
+  userClient: any,
+  callerId: string,
+  targetUserId: string,
+): Promise<string | null> {
+  if (targetUserId === callerId) return null;
+
+  const { data: profiles, error: profileError } = await adminClient
+    .from('profiles')
+    .select('user_id, is_super_admin')
+    .in('user_id', [callerId, targetUserId]);
+  if (profileError) return `Login check failed: ${profileError.message}`;
+  const isSuper = (id: string) => (profiles || []).some((p: { user_id: string; is_super_admin: boolean }) => p.user_id === id && p.is_super_admin);
+  if (isSuper(callerId)) return null;
+  if (isSuper(targetUserId)) return 'Only a super admin can do this for that login';
+
+  // [table, column, officer check, its argument, refusal]. A missing table
+  // (Rstar without DR Roster) just means nobody is in it.
+  const checks: [string, string, string, string, string][] = [
+    ['staff', 'department_id', 'is_department_officer', 'dept_id', "That login is also in an Rstar department you aren't an officer of, so only that department's officers or a super admin can do this"],
+    ['site_officers', 'site_id', 'is_site_officer', 'p_site_id', "That login is also an officer of a DR Roster site you aren't an officer of, so only that site's officers or a super admin can do this"],
+    ['district_doctors', 'district_id', 'is_district_officer', 'p_district_id', "That login is also a doctor in a district you aren't an officer in, so only that district's officers or a super admin can do this"],
+  ];
+  for (const [table, column, rpc, arg, refusal] of checks) {
+    const { data: rows, error } = await adminClient.from(table).select(column).eq('user_id', targetUserId);
+    if (error) {
+      if (error.code === 'PGRST205' || error.code === '42P01') continue;
+      return `Login check failed: ${error.message}`;
+    }
+    const ids = [...new Set((rows || []).map((r: Record<string, string>) => r[column]))];
+    for (const id of ids) {
+      const { data: ok, error: rpcError } = await userClient.rpc(rpc, { [arg]: id });
+      if (rpcError) return `Officer check failed: ${rpcError.message}`;
+      if (!ok) return refusal;
+    }
+  }
+  return null;
+}
+
+// Best effort: tells the owner of a login that an officer changed it, so a
+// change they didn't ask for doesn't go unnoticed. Never blocks the change.
+async function noticeToOwner(to: string | null | undefined, subject: string, text: string) {
+  if (!to || !GMAIL_USER || !GMAIL_APP_PASSWORD) return;
+  try {
+    const mailer = nodemailer.createTransport({
+      host: 'smtp.gmail.com',
+      port: 465,
+      secure: true,
+      auth: { user: GMAIL_USER, pass: GMAIL_APP_PASSWORD },
+    });
+    await mailer.sendMail({ from: `"DR App" <${GMAIL_USER}>`, to, subject, text });
+  } catch (e) {
+    console.error('Owner notice failed', e);
+  }
+}
+
+// An email for .ilike(): matches that address in any case, and nothing
+// else (% and _ would otherwise match any characters).
+const likeExact = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -93,10 +168,7 @@ Deno.serve(async (req) => {
   if (userError || !user) {
     return json({ error: 'Not authenticated' }, 401);
   }
-  const [{ data: isOfficer, error: officerCheckError }, { data: callerIsSuperAdmin }] = await Promise.all([
-    userClient.rpc('is_district_officer', { p_district_id: districtId }),
-    userClient.rpc('is_super_admin'),
-  ]);
+  const { data: isOfficer, error: officerCheckError } = await userClient.rpc('is_district_officer', { p_district_id: districtId });
   if (officerCheckError) {
     return json({ error: `Officer check failed: ${officerCheckError.message}` }, 500);
   }
@@ -126,7 +198,7 @@ Deno.serve(async (req) => {
       .from('site_officers')
       .select('*, sites!inner(district_id)')
       .eq('sites.district_id', districtId)
-      .ilike('email', officerEmail!)
+      .ilike('email', likeExact(officerEmail!))
       .limit(1);
     if (officer?.length) {
       userId = officer[0].user_id;
@@ -142,6 +214,11 @@ Deno.serve(async (req) => {
       name = pending.find((p) => p.name)?.name ?? null;
       email = officerEmail!;
     }
+  }
+
+  if (userId) {
+    const refused = await loginGuard(adminClient, userClient, user.id, userId);
+    if (refused) return json({ error: refused }, 403);
   }
 
   if (body.emailPassword !== undefined) {
@@ -163,9 +240,12 @@ Deno.serve(async (req) => {
     const { data: existingProfile } = await adminClient
       .from('profiles')
       .select('user_id')
-      .ilike('email', email)
+      .ilike('email', likeExact(email))
       .maybeSingle();
     if (existingProfile) {
+      // Checked before it's linked to anything here.
+      const refused = await loginGuard(adminClient, userClient, user.id, existingProfile.user_id);
+      if (refused) return json({ error: refused }, 403);
       userId = existingProfile.user_id;
     } else {
       const { data: created, error: createError } = await adminClient.auth.admin.createUser({ email, email_confirm: true });
@@ -197,11 +277,6 @@ Deno.serve(async (req) => {
     }
   }
 
-  const { data: target } = await adminClient.from('profiles').select('is_super_admin').eq('user_id', userId).maybeSingle();
-  if (target?.is_super_admin && !callerIsSuperAdmin) {
-    return json({ error: "That's an administrator's account; only an administrator can reset it" }, 403);
-  }
-
   const { data: factorsData, error: factorsError } = await adminClient.auth.admin.mfa.listFactors({ userId });
   if (factorsError) return json({ error: `Couldn't check two-factor: ${factorsError.message}` }, 500);
   const factors = factorsData?.factors ?? [];
@@ -216,6 +291,19 @@ Deno.serve(async (req) => {
 
   const { error: flagError } = await adminClient.from('profiles').update({ must_reset_password: true }).eq('user_id', userId);
   if (flagError) return json({ error: `Password set, but couldn't ask them to change it: ${flagError.message}` }, 500);
+
+  if (userId !== user.id) {
+    const { data: owner } = await adminClient.auth.admin.getUserById(userId);
+    await noticeToOwner(
+      owner?.user?.email,
+      'Your DR App password was reset',
+      [
+        `Your DR App and Rstar password was reset by ${user.email} and a one-time password was given to them${factors.length > 0 ? ', and your two-factor sign-in was turned off' : ''}.`,
+        '',
+        "If you asked for this, there's nothing to do. If you didn't, please reply to this email or contact ruralroster@gmail.com straight away.",
+      ].join('\n'),
+    );
+  }
 
   return json({ data: { tempPassword: password, name, email, mfaWasReset: factors.length > 0 } });
 });
