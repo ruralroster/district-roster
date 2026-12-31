@@ -244,7 +244,8 @@ async function loginFor(adminClient, email: string, redirectTo?: string, name?: 
   const { data: existingProfile } = await adminClient
     .from('profiles')
     .select('user_id')
-    .ilike('email', email)
+    // Any case, but no % or _ wildcards.
+    .ilike('email', email.replace(/[\\%_]/g, (c) => `\\${c}`))
     .maybeSingle();
   if (existingProfile) {
     let emailed = false;
