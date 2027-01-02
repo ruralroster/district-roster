@@ -114,6 +114,10 @@ export default function Notifications({ userId, intro }) {
       setError(`Test failed: ${testError.message}`);
       return;
     }
+    if (data?.error) {
+      setError(data.error);
+      return;
+    }
     const parts = [];
     if (data?.data?.emailed) parts.push('an email');
     if (data?.data?.pushed) parts.push(`${data.data.pushed} phone notification${data.data.pushed === 1 ? '' : 's'}`);

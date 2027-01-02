@@ -19,7 +19,8 @@
 // invited) get nothing. Doctors' Email / Phone notifications settings are
 // honoured; officers get both.
 //
-// Also: POST { test: true } with a signed-in user's token sends them a test.
+// Also: POST { test: true } with a signed-in user's token sends them a test
+// (one a minute, 5 a day each).
 //
 // Single file so it can be pasted into the Supabase web editor. Deploy with
 // Verify JWT off. Uses the project's GMAIL_USER, GMAIL_APP_PASSWORD,
@@ -484,9 +485,30 @@ async function doctorDigests(admin) {
   return sent;
 }
 
+// Tests go to the caller's own address, but they come from the shared
+// roster Gmail, which stops sending for everyone once its daily limit is
+// used up. So each person gets one a minute and 5 a day, counted in their
+// own app_metadata (no table needed).
+const TEST_GAP_MS = 60 * 1000;
+const TESTS_PER_DAY = 5;
+
 async function sendTest(admin, token: string) {
   const { data: { user } } = await admin.auth.getUser(token);
   if (!user) return json({ error: 'Not signed in' }, 401);
+  const now = Date.now();
+  const recent = (user.app_metadata?.dr_test_sends ?? [])
+    .map((t) => Date.parse(t))
+    .filter((t) => Number.isFinite(t) && now - t < 24 * 60 * 60 * 1000);
+  if (recent.some((t) => now - t < TEST_GAP_MS)) {
+    return json({ data: null, error: 'A test was sent less than a minute ago. Try again shortly.' });
+  }
+  if (recent.length >= TESTS_PER_DAY) {
+    return json({ data: null, error: `That's ${TESTS_PER_DAY} tests today, the daily limit. Try again tomorrow.` });
+  }
+  const { error: stampError } = await admin.auth.admin.updateUserById(user.id, {
+    app_metadata: { ...(user.app_metadata ?? {}), dr_test_sends: [...recent, now].map((t) => new Date(t).toISOString()) },
+  });
+  if (stampError) return json({ error: `Couldn't record the test: ${stampError.message}` }, 500);
   const lines = ['This is a test from DR App. If you can read this, notifications are working.'];
   const emailed = await sendEmail(user.email, 'DR App test', 'Hi,', lines);
   const pushed = await sendPush(admin, user.id, 'DR App test', lines[0], 'test');
