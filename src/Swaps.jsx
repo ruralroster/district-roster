@@ -86,7 +86,7 @@ export default function Swaps({ districtId, sites, me, officerSiteIds }) {
       supabase.from('district_swap_listings').select('*').eq('district_id', districtId).order('created_at', { ascending: false }).limit(300),
       supabase.from('district_swap_offers').select('*').order('created_at', { ascending: false }).limit(300),
       me ? supabase.rpc('my_swap_market', { p_district_id: districtId, p_other_sites: otherSites }) : { data: [] },
-      supabase.from('district_doctors').select('doctor_id, name').eq('district_id', districtId),
+      supabase.rpc('district_doctor_names', { p_district_id: districtId }),
       me ? supabase.rpc('my_roster_swap_shifts', { p_from: today, p_to: addDays(today, WEEKS_AHEAD * 7) }) : { data: [] },
     ]);
     const firstError = [mineRes, listingsRes, offersRes, marketRes, rosterRes].find((r) => r.error)?.error;

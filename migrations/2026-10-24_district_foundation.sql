@@ -236,7 +236,8 @@ DROP POLICY IF EXISTS "site_officers_delete_super_admin" ON site_officers;
 CREATE POLICY "site_officers_delete_super_admin" ON site_officers
   FOR DELETE TO authenticated USING (is_super_admin());
 
--- district_doctors: district members read; the doctor or a district
+-- district_doctors: district members read (narrowed to the doctor and
+-- officers by 2027-01-02_doctor_details_officers_only.sql); the doctor or a district
 -- officer updates (the guard trigger limits what each can change).
 DROP POLICY IF EXISTS "district_doctors_select_member" ON district_doctors;
 CREATE POLICY "district_doctors_select_member" ON district_doctors
