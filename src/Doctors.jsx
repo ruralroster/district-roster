@@ -537,7 +537,7 @@ export default function Doctors({ districtId, sites, allSites = sites, limitToSi
       </form>
       <form className="card stack" onSubmit={sendOfficerInvite}>
         <h2>Invite an officer</h2>
-        <p className="small muted">A rostering officer for one or more sites. They get the officer side only (Calendar, Swaps, Staff, Insights, Sites), not a doctor's, and aren't on the doctors list.</p>
+        <p className="small muted">A rostering officer for one or more sites. They get the officer side only (Calendar, To review, Swaps, Staff, Insights, Sites), not a doctor's, and aren't on the doctors list.</p>
         <label>
           Name
           <input value={officerInvite.name} onChange={(e) => setOfficerInvite({ ...officerInvite, name: e.target.value })} required />

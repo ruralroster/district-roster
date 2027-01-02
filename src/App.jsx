@@ -1,4 +1,8 @@
 import { useEffect, useState } from 'react';
+import {
+  CalendarDays, ClipboardCheck, ArrowLeftRight, Users, ChartColumn, Building2, UserRound, Shield, CircleHelp,
+  Ellipsis, LogOut,
+} from 'lucide-react';
 import { supabase, arrivedToSetPassword } from './supabase';
 import SignIn from './SignIn';
 import SetPassword from './SetPassword';
@@ -12,6 +16,8 @@ import Admin from './Admin';
 import Notifications from './Notifications';
 import Calendar from './Calendar';
 import Insights from './Insights';
+import Review, { useJobsToReview } from './Review';
+import Sheet from './Sheet';
 import { needsTwoFactor, TwoFactorChallenge, TwoFactorSettings } from './TwoFactor';
 
 export default function App() {
@@ -111,16 +117,33 @@ function Home({ user }) {
   const limitToOwnSites = !isSuperAdmin;
   const ownSites = limitToOwnSites ? sites.filter((s) => officerSiteIds.has(s.site_id)) : sites;
 
+  // Jobs to review (shifts that started open, for Insights) has its own
+  // tab, with a count, instead of sitting on top of the Calendar.
+  const review = useJobsToReview(districtId, officerSiteIds, reloadKey);
+  const reviewCount = review.shifts.length;
+
+  // [key, label, icon, badge]. On a phone the first four sit in the bottom
+  // bar and the rest go under More.
   const tabs = [
-    (me || officerSiteIds.size > 0) && ['calendar', 'Calendar'],
-    (me || officerSiteIds.size > 0) && ['swaps', 'Swaps'],
-    (me || officerSiteIds.size > 0 || isSuperAdmin) && ['profile', me ? 'My profile' : 'My account'],
-    isOfficer && ['doctors', 'Staff'],
-    isOfficer && ['insights', 'Insights'],
-    officerSiteIds.size > 0 && ['sites', 'Sites'],
-    isSuperAdmin && ['admin', 'Admin'],
-    ['help', 'Help'],
+    (me || officerSiteIds.size > 0) && ['calendar', 'Calendar', CalendarDays],
+    officerSiteIds.size > 0 && ['review', 'To review', ClipboardCheck, reviewCount],
+    (me || officerSiteIds.size > 0) && ['swaps', 'Swaps', ArrowLeftRight],
+    (me || officerSiteIds.size > 0 || isSuperAdmin) && ['profile', me ? 'My profile' : 'My account', UserRound],
+    isOfficer && ['doctors', 'Staff', Users],
+    isOfficer && ['insights', 'Insights', ChartColumn],
+    officerSiteIds.size > 0 && ['sites', 'Sites', Building2],
+    isSuperAdmin && ['admin', 'Admin', Shield],
+    ['help', 'Help', CircleHelp],
   ].filter(Boolean);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const PHONE_SLOTS = 4;
+  const barTabs = tabs.length <= PHONE_SLOTS + 1 ? tabs : tabs.slice(0, PHONE_SLOTS);
+  const moreTabs = tabs.length <= PHONE_SLOTS + 1 ? [] : tabs.slice(PHONE_SLOTS);
+  const goTo = (key) => {
+    setTab(key);
+    setMoreOpen(false);
+    window.scrollTo({ top: 0 });
+  };
   const activeTab = tabs.some(([k]) => k === tab) ? tab : tabs[0]?.[0];
 
   // The first time a doctor opens DR App: they start out seeing every
@@ -136,19 +159,26 @@ function Home({ user }) {
   const district = districts.find((d) => d.district_id === districtId);
 
   return (
-    <div className="page">
+    <div className="page app">
       <header className="topbar">
-        <h1>DR App</h1>
+        <div className="brand">
+          <img src={`${import.meta.env.BASE_URL}icons/icon-192.png`} alt="" className="brand-mark" />
+          <div>
+            <h1>DR App</h1>
+            {districts.length === 1 && <span className="brand-sub">{district?.name}</span>}
+          </div>
+        </div>
         <div className="topbar-right">
           {districts.length > 1 && (
-            <select value={districtId ?? ''} onChange={(e) => setDistrictId(e.target.value)}>
+            <select value={districtId ?? ''} onChange={(e) => setDistrictId(e.target.value)} aria-label="District">
               {districts.map((d) => (
                 <option key={d.district_id} value={d.district_id}>{d.name}</option>
               ))}
             </select>
           )}
-          {districts.length === 1 && <span className="muted">{district?.name}</span>}
-          <button className="link" onClick={() => supabase.auth.signOut()}>Sign out</button>
+          <button className="icon-button" onClick={() => supabase.auth.signOut()} aria-label="Sign out" title="Sign out">
+            <LogOut size={20} />
+          </button>
         </div>
       </header>
 
@@ -202,16 +232,62 @@ function Home({ user }) {
       )}
 
       {tabs.length > 0 && (
-        <nav className="tabs">
-          {tabs.map(([key, label]) => (
-            <button key={key} className={key === activeTab ? 'tab active' : 'tab'} onClick={() => setTab(key)}>
+        <nav className="tabs" aria-label="Sections">
+          {tabs.map(([key, label, Icon, badge]) => (
+            <button key={key} className={key === activeTab ? 'tab active' : 'tab'} onClick={() => goTo(key)} aria-current={key === activeTab ? 'page' : undefined}>
+              <Icon size={18} aria-hidden="true" />
               {label}
+              {badge > 0 && <span className="nav-badge" aria-label={`${badge} to review`}>{badge}</span>}
             </button>
           ))}
         </nav>
       )}
 
-      {activeTab === 'calendar' && <Calendar districtId={districtId} sites={sites} me={me} officerSiteIds={officerSiteIds} />}
+      {tabs.length > 0 && (
+        <nav className="bottom-bar" aria-label="Sections">
+          {barTabs.map(([key, label, Icon, badge]) => (
+            <button key={key} className={key === activeTab ? 'bar-item active' : 'bar-item'} onClick={() => goTo(key)} aria-current={key === activeTab ? 'page' : undefined}>
+              <span className="bar-icon">
+                <Icon size={22} aria-hidden="true" />
+                {badge > 0 && <span className="nav-badge" aria-label={`${badge} to review`}>{badge}</span>}
+              </span>
+              <span className="bar-label">{label === 'My profile' || label === 'My account' ? 'Profile' : label}</span>
+            </button>
+          ))}
+          {moreTabs.length > 0 && (
+            <button className={moreTabs.some(([k]) => k === activeTab) ? 'bar-item active' : 'bar-item'} onClick={() => setMoreOpen(true)}>
+              <span className="bar-icon"><Ellipsis size={22} aria-hidden="true" /></span>
+              <span className="bar-label">More</span>
+            </button>
+          )}
+        </nav>
+      )}
+
+      {moreOpen && (
+        <Sheet title="More" onClose={() => setMoreOpen(false)}>
+          <ul className="more-list">
+            {moreTabs.map(([key, label, Icon]) => (
+              <li key={key}>
+                <button className={key === activeTab ? 'more-item active' : 'more-item'} onClick={() => goTo(key)}>
+                  <Icon size={20} aria-hidden="true" />
+                  {label}
+                </button>
+              </li>
+            ))}
+            <li>
+              <button className="more-item" onClick={() => supabase.auth.signOut()}>
+                <LogOut size={20} aria-hidden="true" />
+                Sign out
+              </button>
+            </li>
+          </ul>
+        </Sheet>
+      )}
+
+      {activeTab === 'calendar' && (
+        <Calendar districtId={districtId} sites={sites} me={me} officerSiteIds={officerSiteIds} onChanged={review.reload} />
+      )}
+      {activeTab === 'review' && <Review districtId={districtId} officerSiteIds={officerSiteIds} sites={sites} review={review} />}
       {activeTab === 'profile' && (
         <div className="stack">
           {me && <Profile doctor={me} sites={sites} onSaved={reload} />}

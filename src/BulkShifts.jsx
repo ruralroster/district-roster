@@ -194,7 +194,7 @@ export default function BulkShifts({ sites, shiftTypes, onPosted }) {
 
   return (
     <div className="card stack">
-      <h2>Add several shifts</h2>
+      <h3>Several shifts</h3>
       <div className="inline">
         <button className={mode === 'paste' ? '' : 'secondary'} onClick={() => { setMode('paste'); setRows(null); }}>Paste a message</button>
         <button className={mode === 'file' ? '' : 'secondary'} onClick={() => { setMode('file'); setRows(null); }}>Upload a spreadsheet</button>
